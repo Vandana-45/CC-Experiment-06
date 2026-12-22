@@ -1,66 +1,89 @@
-# Experiment 6 — Edge vs Cloud Deployment of Microservices on Kubernetes
+# Experiment 6: Edge vs. Cloud Deployment of Microservices on Kubernetes
 
-![Cloud Computing](https://img.shields.io/badge/Domain-Cloud%20Computing-blue)
-![Kubernetes](https://img.shields.io/badge/Orchestration-Kubernetes-326CE5)
-![Kind](https://img.shields.io/badge/Cluster-Kind-orange)
-![Scheduling](https://img.shields.io/badge/Scheduling-Node%20Labels%20%26%20nodeSelector-purple)
+**Course:** Cloud Computing  
+**Experiment:** 06  
+**Platform:** Kubernetes with Kind (Kubernetes in Docker)  
+**Workload:** Two HTTP microservices deployed on separate worker nodes
 
-## 1. Introduction
+---
 
-This experiment demonstrates how Kubernetes can deploy workloads to different node groups representing Edge and Cloud environments. A local three-node cluster is created with Kind (Kubernetes in Docker): one control-plane node and two worker nodes.
+## 1. Overview
 
-The worker nodes are labelled to represent the two environments:
+This experiment demonstrates how Kubernetes can place workloads on selected worker nodes to represent **Edge** and **Cloud** environments.
 
-- Edge worker: `node-type=edge`
-- Cloud worker: `node-type=cloud`
+A three-node Kind cluster is created with one control-plane node and two worker nodes. The first worker is labelled as an Edge node and the second worker is labelled as a Cloud node. Kubernetes Deployments use `nodeSelector` so that:
 
-Two small HTTP microservices are deployed using the `hashicorp/http-echo` image. Kubernetes `nodeSelector` rules constrain each Deployment to its matching worker. ClusterIP Services and Kubernetes DNS provide stable names for accessing the microservices from inside the cluster.
+- `edge-deployment` runs only on a node labelled `node-type=edge`.
+- `cloud-deployment` runs only on a node labelled `node-type=cloud`.
+
+Each Deployment runs a lightweight HTTP echo container. A Kubernetes ClusterIP Service exposes each Deployment inside the cluster. An in-cluster curl client is then used to test access to both Services by their DNS names.
+
+The final part removes the Edge label to demonstrate that a Pod with a required `nodeSelector` cannot be scheduled when no node matches the selector.
 
 ## 2. Objectives
 
-1. Create a three-node Kubernetes cluster using Kind.
-2. Apply labels to distinguish Edge and Cloud worker nodes.
-3. Deploy Edge and Cloud microservices using Kubernetes Deployments.
-4. Use `nodeSelector` to control Pod placement.
-5. Verify Pod placement by inspecting the assigned node.
-6. Test access to both services through Kubernetes DNS.
-7. Remove the Edge label and observe the scheduling constraint.
-8. Restore the label and verify that the Edge Pod can be scheduled.
+1. Create a multi-node Kubernetes cluster using Kind.
+2. Apply labels to worker nodes to identify Edge and Cloud roles.
+3. Deploy two microservices using Kubernetes Deployment resources.
+4. Use `nodeSelector` to control which worker node runs each microservice.
+5. Expose the Deployments using ClusterIP Services.
+6. Test service discovery and HTTP communication using Kubernetes DNS names.
+7. Observe the scheduling behaviour when a required node label is removed.
 
 ## 3. Architecture
 
 ```text
-                  Kind Kubernetes Cluster
-              (1 control plane, 2 workers)
+                 Kind Kubernetes Cluster
+             (1 control-plane + 2 workers)
 
-       +--------------------+  +--------------------+
-       | Edge worker        |  | Cloud worker       |
-       | node-type=edge     |  | node-type=cloud    |
-       |                    |  |                    |
-       | Edge microservice  |  | Cloud microservice |
-       +---------+----------+  +----------+---------+
-                 |                        |
-            edge-service             cloud-service
-                 \                        /
-                  \                      /
-                   In-cluster client
-                  (Kubernetes DNS)
+       +-----------------------+
+       |     Control Plane     |
+       | API Server / Scheduler|
+       +-----------------------+
+                   |
+          +--------+--------+
+          |                 |
++-------------------+  +-------------------+
+|    Edge Worker    |  |    Cloud Worker   |
+| node-type=edge    |  | node-type=cloud   |
+|                   |  |                   |
+| edge-deployment   |  | cloud-deployment  |
+| edge-service      |  | cloud-service     |
++-------------------+  +-------------------+
+          ^                 ^
+          |                 |
+          +--------+--------+
+                   |
+             curl test Pod
+        (accesses both Services
+          through Kubernetes DNS)
 ```
 
-## 4. Tools and Technologies
+**Important concepts**
 
-| Tool | Purpose |
-|---|---|
-| Docker Desktop | Runs Kind node containers |
-| Kind | Creates the local Kubernetes cluster |
-| kubectl | Manages Kubernetes resources |
-| Kubernetes Deployments | Maintain the microservice Pods |
-| Kubernetes Services | Provide stable internal endpoints |
-| CoreDNS | Resolves Service names inside the cluster |
-| hashicorp/http-echo | Provides simple HTTP responses |
-| curlimages/curl | Tests service connectivity |
+- **Node label:** Metadata attached to a Kubernetes node.
+- **nodeSelector:** A hard scheduling requirement that selects nodes with matching labels.
+- **Deployment:** Maintains the required number of Pod replicas.
+- **ClusterIP Service:** Provides a stable internal endpoint for a group of Pods.
+- **CoreDNS:** Resolves Kubernetes Service names inside the cluster.
 
-## 5. Repository Contents
+## 4. Requirements
+
+- Windows with PowerShell (or another supported terminal)
+- Docker Desktop running
+- Kind installed and available in PATH
+- kubectl installed and available in PATH
+- Internet access for pulling container images, unless the images are already available locally
+
+Check the tools:
+
+```powershell
+docker --version
+kind version
+kubectl version --client
+```
+
+## 5. Repository Structure
 
 ```text
 CC-Experiment-06/
@@ -75,126 +98,152 @@ CC-Experiment-06/
 └── README.md
 ```
 
-## 6. Step-by-Step Execution
+## 6. Implementation
 
-Run these commands in PowerShell from the directory containing the YAML files.
+Run the following commands from the directory containing `kind-config.yaml` and `microservices.yaml`.
 
-### Step 1 — Create the Kind cluster
+### Step 1: Create the Kind cluster
 
 The `kind-config.yaml` file defines one control-plane node and two worker nodes.
 
 ```powershell
-kind create cluster --name cc-exp6 --config kind-config.yaml
+kind create cluster --name nupur-2909 --config kind-config.yaml
 kubectl get nodes
 ```
 
-### Step 2 — Label the worker nodes
+The cluster name is used in the generated node names. If you choose a different cluster name, replace `nupur-2909` in the node-label commands below with your chosen name.
 
-For a cluster named `cc-exp6`, Kind creates the worker nodes with the following names:
+### Step 2: Label the worker nodes
+
+Label the first worker as Edge and the second worker as Cloud:
 
 ```powershell
-kubectl label node cc-exp6-worker node-type=edge
-kubectl label node cc-exp6-worker2 node-type=cloud
+kubectl label node nupur-2909-worker node-type=edge
+kubectl label node nupur-2909-worker2 node-type=cloud
+```
+
+Verify the labels:
+
+```powershell
 kubectl get nodes -L node-type
 ```
 
-The output should show the Edge label on `cc-exp6-worker` and the Cloud label on `cc-exp6-worker2`. If your node names differ, use the exact names shown by `kubectl get nodes`.
+The expected label mapping is:
 
-### Step 3 — Deploy the microservices
+| Node | Label |
+|---|---|
+| `nupur-2909-worker` | `node-type=edge` |
+| `nupur-2909-worker2` | `node-type=cloud` |
+| Control-plane node | No Edge/Cloud label required |
+
+### Step 3: Deploy the microservices
+
+Apply the Kubernetes resources defined in `microservices.yaml`:
 
 ```powershell
 kubectl apply -f microservices.yaml
-kubectl get deployments
-kubectl get services
-kubectl get pods -o wide
 ```
 
-Wait until both Pods are Ready. The `NODE` column in `kubectl get pods -o wide` should show the Edge Pod on the Edge worker and the Cloud Pod on the Cloud worker.
+The manifest creates:
 
-### Step 4 — Test both services using Kubernetes DNS
+| Resource | Purpose |
+|---|---|
+| `edge-deployment` | Runs the Edge HTTP echo Pod on a node labelled `node-type=edge` |
+| `edge-service` | Exposes the Edge Pod internally on port 80 |
+| `cloud-deployment` | Runs the Cloud HTTP echo Pod on a node labelled `node-type=cloud` |
+| `cloud-service` | Exposes the Cloud Pod internally on port 80 |
 
-Run a temporary client Pod inside the cluster:
+### Step 4: Verify Pod placement and Services
 
 ```powershell
-kubectl run curl-test --rm -it --image=curlimages/curl --restart=Never -- sh -c "curl -s http://edge-service; echo; curl -s http://cloud-service; echo"
+kubectl get deployments
+kubectl get pods -o wide
+kubectl get services
 ```
 
-The command sends an HTTP request to each ClusterIP Service by its DNS name. The responses should identify the Edge and Cloud microservices. Record the actual output from your own run.
+Check the **NODE** column in the Pod output. The Edge Pod should be assigned to the Edge-labelled worker, and the Cloud Pod should be assigned to the Cloud-labelled worker.
 
-### Step 5 — Test the scheduling constraint
+### Step 5: Test communication through Kubernetes Services
+
+Run a temporary curl Pod inside the cluster:
+
+```powershell
+kubectl run curl-test --rm -it --image=curlimages/curl --restart=Never -- sh -c "curl -s http://edge-service; curl -s http://cloud-service"
+```
+
+The client accesses the Services using their DNS names. It does not need to know the individual Pod IP addresses.
+
+The response text is configured in `microservices.yaml`. The command should return the response from each service if both Pods are Ready and the Services have endpoints.
+
+### Step 6: Test the nodeSelector constraint
 
 Remove the Edge label from the Edge worker:
 
 ```powershell
-kubectl label node cc-exp6-worker node-type-
+kubectl label node nupur-2909-worker node-type-
 ```
 
-Delete the existing Edge Pod so its Deployment creates a replacement:
+Delete the currently running Edge Pod so that its Deployment creates a replacement:
 
 ```powershell
 kubectl delete pod -l app=edge-service
 kubectl get pods -o wide
+```
+
+Inspect the scheduling events:
+
+```powershell
 kubectl describe pod -l app=edge-service
 ```
 
-The replacement Pod should remain Pending while no worker node matches `node-type=edge`. Check the Events section of the describe output for the actual `FailedScheduling` message.
+Because no worker has the required `node-type=edge` label, the replacement Edge Pod should remain **Pending**. The scheduler events should indicate that no available node satisfies the Pod's scheduling requirements.
 
-### Step 6 — Restore the Edge label
+### Step 7: Restore the Edge label
+
+Restore the label on the original Edge worker:
 
 ```powershell
-kubectl label node cc-exp6-worker node-type=edge
+kubectl label node nupur-2909-worker node-type=edge
 kubectl get pods -o wide
 ```
 
-After the label is restored, the scheduler can place the pending Edge Pod on the matching worker. Wait for it to become Ready.
+The Pending Edge Pod should become schedulable once a matching node is available. Confirm that it reaches the Running state.
 
-### Step 7 — Delete the cluster
+### Step 8: Clean up
+
+When the experiment is complete, delete the Kind cluster:
 
 ```powershell
-kind delete cluster --name cc-exp6
+kind delete cluster --name nupur-2909
 ```
 
-## 7. Explanation of Key Concepts
+## 7. Expected Observations
 
-### Node labels
+Use your own terminal output when recording the experiment results.
 
-A Kubernetes label is a key-value pair attached to an object. Here, labels identify the role of each worker node:
+| Test | Expected observation |
+|---|---|
+| Node labels | One worker is labelled Edge and the other Cloud |
+| Normal scheduling | Edge and Cloud Pods are placed on their matching workers |
+| Service access | Both Services respond through their Kubernetes DNS names |
+| Edge label removed | Replacement Edge Pod remains Pending because no node matches its selector |
+| Edge label restored | Edge Pod can be scheduled again |
 
-- `node-type=edge`
-- `node-type=cloud`
+Pod names, Pod IP addresses, and event wording can differ between runs. Do not treat example values as fixed outputs.
 
-### nodeSelector
-
-The `nodeSelector` field is a hard scheduling requirement. Kubernetes schedules a Pod only on a node whose labels match the selector. If no node matches, the Pod remains Pending until a suitable node becomes available.
-
-### Kubernetes Service and DNS
-
-A ClusterIP Service provides a stable internal endpoint for a group of Pods. CoreDNS resolves the Service name, allowing workloads to communicate using names such as `http://edge-service` and `http://cloud-service` instead of relying on changing Pod IP addresses.
-
-## 8. Edge Computing vs Cloud Computing
+## 8. Edge Computing vs. Cloud Computing
 
 | Edge Computing | Cloud Computing |
 |---|---|
 | Processes data closer to where it is generated. | Processes data in centralized data centres. |
-| Useful for latency-sensitive workloads. | Useful for large-scale compute, storage, and analytics. |
-| Often operates with more limited resources. | Can provide large and elastic resource pools. |
+| Helps reduce network latency for time-sensitive tasks. | Offers scalable compute and storage resources. |
+| Often operates with limited local resources. | Commonly supports larger-scale processing and analytics. |
 | Example: local sensor monitoring. | Example: centralized historical data analysis. |
 
-## 9. Screenshots and Evidence
+## 9. Conclusion
 
-The `images/` directory is intended to document the experiment stages:
+This experiment demonstrates how Kubernetes node labels and `nodeSelector` can control the placement of microservices on different worker nodes representing Edge and Cloud environments. ClusterIP Services and CoreDNS provide stable internal service names, allowing workloads to communicate without depending on Pod IP addresses. Removing the required Edge label demonstrates that `nodeSelector` is a strict scheduling constraint: a Pod remains Pending when no eligible node matches the selector.
 
-1. Node labelling and verification.
-2. Pod placement on the Edge and Cloud workers.
-3. HTTP communication with both Services using DNS names.
-4. Pending state after removing the Edge node label.
+## 10. Lab Manual and Screenshots
 
-Use the screenshots and observations from the actual execution being submitted. Do not report example output as a result of a new run.
-
-## 10. Conclusion
-
-This experiment demonstrates how Kubernetes node labels and `nodeSelector` control microservice placement across Edge and Cloud worker nodes. It also demonstrates that ClusterIP Services and CoreDNS allow workloads to communicate using stable service names, regardless of which worker node hosts the Pods. Removing the required Edge label illustrates that `nodeSelector` is a strict scheduling constraint.
-
-## Lab Manual
-
-The accompanying manual is named `Experiment_6_Edge_vs_Cloud_Deployment_Manual.pdf`. Refer to it for the lab's prescribed procedure and write-up.
+The lab manual is provided as `Experiment_6_Edge_vs_Cloud_Deployment_Manual.pdf`. The `images/` directory contains the experiment screenshot files. Refer to the manual for the prescribed lab procedure and use terminal output from your own execution when preparing a practical record or evaluation.
